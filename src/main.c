@@ -230,7 +230,8 @@ static void adc_init(void)
     RCC->AHB1ENR |= RCC_AHB1ENR_DMA2EN;
     (void)RCC->AHB1ENR;
 
-    ADC->CCR |= ADC_CCR_ADCPRE_1 | ADC_CCR_TSVREFE;   /* ADC clock 96 MHz / 4 = 24 MHz; internal reference on */
+    /* ADCPRE=01 selects PCLK2 / 4 (24 MHz at 96 MHz); clear both bits first. */
+    ADC->CCR = (ADC->CCR & ~(3u << 16)) | (1u << 16) | ADC_CCR_TSVREFE;
 
     ADC1->CR1 = ADC_CR1_SCAN;                /* 12 bit results, convert the whole list each time */
     /* sample time 480 clock cycles = 20 microseconds for every channel: slow, but
