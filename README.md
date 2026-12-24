@@ -1,46 +1,46 @@
-# Line follower robot, MicroPython version (STM32F411CE Black Pill)
+# Line follower robot, C version (STM32F411CE Black Pill)
 
-One file, `main.py`. It uses the same control method as the C version: one control step
-every millisecond, a fast wheel speed loop, a line search when the line disappears and
-a "lock" that swings the robot round sharp corners (down to 15 degrees) without stopping.
+Bare-metal C, no libraries beyond the chip's own header files. The control loop runs
+1000 times a second, the motor PWM is 20 kHz and the line sensors are read by the ADC
+through DMA, so the processor only does control work.
 
-The maths in `main.py` uses whole numbers only (fractions are stored multiplied by 256,
-called Q8 in the comments). Nothing is created inside the control step, so the garbage
-collector never interrupts a run.
+## Wiring
 
-## 1. Install MicroPython on the board (once)
+| Part | Pins |
+| --- | --- |
+| Line sensors QTR-8A, S1..S8 | PA0, PA1, PA2, PA3, PA4, PA5, PA6, PA7 |
+| Motor driver TB6612FNG, left motor | PWMA PB0, AIN1 PB12, AIN2 PB13 |
+| Motor driver TB6612FNG, right motor | PWMB PB1, BIN1 PB14, BIN2 PB15 |
+| Encoders, left A/B | PA8 / PA9 (timer 1) |
+| Encoders, right A/B | PB6 / PB7 (timer 4) |
+| LED | PC13 (on when the pin is low) |
 
-1. Download the firmware for the **WEACT_F411_BLACKPILL** board from
-   <https://micropython.org/download/WEACT_F411_BLACKPILL> (version 1.29.0 or newer).
-   Use the default build, not a variant with "FLASH" in its name (those expect a flash chip
-   that this board does not have).
-2. Put the board in DFU mode: jump BOOT0 to 3V3, press reset. Copy the `.dfu` file with
-   [STM32CubeProgrammer](https://www.st.com/en/development-tools/stm32cubeprog.html) or
-   with `dfu-util -a 0 -d 0483:df11 -D firmware.dfu`, or flash the `.hex` file with an ST-Link.
-3. Put the BOOT0 jumper back to 0 and press reset.
+STBY of the driver is tied high. Power the driver from the battery, never from USB.
+Never connect USB and the battery at the same time.
 
-## 2. Copy the program
+## Build and flash
 
-With `mpremote` (`pip install mpremote`) and the board connected over USB:
+Needs the ARM GNU toolchain (`arm-none-eabi-gcc`), `make` and `python3` with `numpy`.
 
 ```
-mpremote cp main.py :main.py
+make TOOL_DIR=/path/to/arm-gnu-toolchain/bin/    # build firmware.elf / .bin
+make flash-stlink                               # with an ST-Link
+make flash-dfu                                  # with the board in DFU mode (BOOT0 to 3V3, reset)
 ```
 
-Or use Thonny: open `main.py`, choose the interpreter "MicroPython (STM32F411CE)" and
-"Save as" to the board. Press reset: the robot starts by itself.
+The build must end without a single warning. The compiler flags are strict on purpose.
 
-## 3. First run: five checks
-
-All settings are in the block "1. SETTINGS" at the top of `main.py`.
+## First run: five checks
 
 1. **Wheel direction.** During the calibration spin the left wheel turns forwards, then
-   backwards. If a wheel turns the wrong way, set `INVERT_L` or `INVERT_R` to `-1`.
-2. **Sensor order.** If the robot steers away from corners, set `LINE_SIGN` to `-1`.
-3. **Speed.** `FULL_SPEED` is the encoder counts per millisecond a wheel makes at full
-   power (9 for the motors of the design). Lift the wheels to measure it.
-4. **Wheel size.** `WHEEL_MM` and `COUNTS_PER_TURN` (880 for the motors of the design).
-5. **Track width.** `TRACK_MM` is the distance between the wheels.
+   backwards. If a wheel turns the wrong way, set its `invert` entry to `-1` in `main.c`.
+2. **Sensor order.** If the robot follows the line but steers away from sharp corners,
+   set `line_sign` to `-1` in `main.c` (sensor 1 is then on the other side).
+3. **Speed.** `FULL_SPEED` in `main.c` is the encoder counts per millisecond a wheel
+   makes at full power. Lift the wheels, set full power, read `enc_total`, fix the number.
+4. **Counts per metre.** `counts_per_m` is `COUNTS_PER_TURN / (wheel circumference)`.
+   It is 880 / (pi * 0.030 m) for a 30 mm wheel and 880 counts per turn.
+5. **Track width.** `track_width` is the distance between the wheels in metres.
 
 ## LED signals
 
@@ -52,30 +52,36 @@ All settings are in the block "1. SETTINGS" at the top of `main.py`.
 | 1 blink, pause | No line found during the calibration spin |
 | 2 blinks, pause | A wheel turned but its encoder did not count |
 | 3 blinks, pause | Stall: a wheel is powered but does not turn |
-| 4 blinks, pause | Battery low |
+| 4 blinks, pause | Battery low (the 3.3 V rail sags) |
 | 5 blinks, pause | Line lost for 3 seconds |
 
-## Tuning
+## Tuning order
 
-Change one number at a time. `BASE_PM` is the cruise speed in per mille of full speed;
-`KP` and `KD` are the steering strength and damping (multiples of 1/256, so 256 means 1.0);
-`LOCK_SPEED_PM` and `LOCK_RADIUS_MM` set how fast the robot takes sharp corners;
-`HOLD_TICKS`, `GAP_TICKS` and `FLIP_TICKS` control the search for a lost line.
+Change one number at a time and drive the same track after each change.
 
-## Test without a robot
+1. `FULL_SPEED` first (it scales everything).
+2. `BASE` speed (0.55 of full speed).
+3. `KP` (steering strength), then `KD` (damping, about 12 times `KP`).
+4. `LOCK_SPEED` (speed round sharp corners) and `LOCK_RADIUS`.
+5. Only then `SEARCH_STEER`, `HOLD`, `GAP`, `FLIP` for line recovery.
+
+All of these live in `src/control.c` in `lfr_cfg_defaults()`, except `FULL_SPEED`,
+`invert`, `line_sign`, `track_width` and `counts_per_m`, which are in `src/main.c`.
+
+## Simulator (no robot needed)
 
 ```
-python3 tools/smoke_test.py
+make sim      # 17 tracks: straight, gaps, S-curves, arcs, zigzag, corners down to 15 degrees, crossings
+make sweep    # 204 runs: speeds, motor polarity, noise, sensor order, chassis sizes, fault cases
 ```
 
-This runs `main.py` on a PC with fake hardware and checks that it calibrates, waits
-and then follows a line without stopping.
+Both must print `PASS` for every run. Run them after every change to `control.c`.
 
-## Limits of this version
+## Safety
 
-- It was tested on a PC with fake hardware, not on a real board. Check the timing of the
-  control step on your board before a race (see the explanation document, section
-  "MicroPython: checking the speed").
-- MicroPython is slower than C. If the step takes longer than one millisecond on the
-  board, the C version is the faster choice.
-- The line sensors are read one after the other, not through DMA as in the C version.
+- The robot starts driving by itself about 3.5 seconds after power-up. Put it on the line,
+  then connect the battery.
+- The motors are switched off on every fault, and the wheels are allowed to coast for
+  3 milliseconds before they reverse, which protects the gearbox.
+- Stop the robot by switching the power off. USB must never be plugged in while the
+  battery is connected.
