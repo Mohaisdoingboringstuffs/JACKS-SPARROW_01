@@ -124,18 +124,24 @@ I_MAX8 = I_MAX << 8
 MIN_SPAN = 4095 * MIN_SPAN_PM // 1000            # least mat-to-line difference of a sensor, ADC counts
 # how far the wheels must have travelled in opposite directions before a corner may be called finished
 # (arc of LOCK_TURN_DEG at half the track width), in encoder counts x 4
-LOCK_NEED4 = (LOCK_TURN_DEG * 22 * TRACK_MM * COUNTS_PER_TURN * 4 + 360 * 7 * WHEEL_MM * 500) // (360 * 7 * WHEEL_MM * 1000)
+LOCK_DEN = 360 * 7 * WHEEL_MM
+LOCK_NEED4 = (LOCK_TURN_DEG * 22 * TRACK_MM * COUNTS_PER_TURN * 4 + LOCK_DEN // 2) // LOCK_DEN
 LOCK_S = (TRACK_MM * 256 + LOCK_RADIUS_MM) // (2 * LOCK_RADIUS_MM)          # x256: track width / (2 x corner radius)
 LOCK_VCAP = (FULL8 * LOCK_SPEED_PM * 256) // (1000 * (256 + LOCK_S))        # Q8: fastest wheel round a corner
 
 
 def derive():
     """Work out the values that depend on the settings again (used after a setting is changed)."""
-    global FULL8, BASE8, MAX8, CAL8, MIN_SPAN, LOCK_NEED4, LOCK_S, LOCK_VCAP
+    global FULL8, BASE8, MAX8, CAL8, WHEEL_FF, WHEEL_KP, WHEEL_KI, I_MAX8
+    global MIN_SPAN, LOCK_NEED4, LOCK_S, LOCK_VCAP
     FULL8 = FULL_SPEED << 8
     BASE8 = FULL8 * BASE_PM // 1000
     MAX8 = FULL8 * MAX_PM // 1000
     CAL8 = FULL8 * CAL_PM // 1000
+    WHEEL_FF = (256000 + FULL_SPEED // 2) // FULL_SPEED
+    WHEEL_KP = (WHEEL_FF * WHEEL_KP_X16 + 8) // 16
+    WHEEL_KI = (WHEEL_FF + WHEEL_KI_DIV // 2) // WHEEL_KI_DIV
+    I_MAX8 = I_MAX << 8
     MIN_SPAN = 4095 * MIN_SPAN_PM // 1000
     LOCK_NEED4 = (LOCK_TURN_DEG * 22 * TRACK_MM * COUNTS_PER_TURN * 4 + 360 * 7 * WHEEL_MM * 500) // (360 * 7 * WHEEL_MM * 1000)
     LOCK_S = (TRACK_MM * 256 + LOCK_RADIUS_MM) // (2 * LOCK_RADIUS_MM)
